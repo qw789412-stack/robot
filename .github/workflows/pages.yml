@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -15,22 +16,49 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: actions/configure-pages@v5
+      - name: Build static website
+        run: npm run build
+      - name: Verify index.html
+        run: test -f dist/index.html
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          name: github-pages
+          path: dist
+
   deploy:
+    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - uses: actions/configure-pages@v5
-      - name: Build static G-01 website
-        run: npm run build
-      - uses: actions/upload-pages-artifact@v4
-        with:
-          path: dist
+      - name: Wait for uploaded artifact to become visible
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in {1..12}; do
+            if count=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" --jq '[.artifacts[] | select(.name == "github-pages" and .expired == false)] | length'); then
+              if [ "$count" = "1" ]; then
+                echo "Pages artifact is ready."
+                exit 0
+              fi
+            fi
+            echo "Waiting for github-pages artifact (${i}/12)..."
+            sleep 5
+          done
+          echo "::error::The github-pages artifact is not visible to the deployment job."
+          exit 1
       - name: Publish website
-        id: deployment
         uses: actions/deploy-pages@v4
+        id: deployment
+        with:
+          artifact_name: github-pages
